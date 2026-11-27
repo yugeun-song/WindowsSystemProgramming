@@ -4,32 +4,38 @@
 
 #include "ErrorHelper.h"
 
-SRWLOCK g_dataLock;
-volatile ULONGLONG g_sharedData = 0;
-volatile DWORD g_writeGoalCount = 1000000;
-volatile DWORD g_readGoalCount = 500000;
+static SRWLOCK gs_dataLock;
+static ULONGLONG gs_sharedData = 0;
+static const DWORD gs_writeGoalCount = 1000000;
+static const DWORD gs_readGoalCount = 500000;
+static volatile ULONGLONG gs_readSink = 0;
 
-UINT __stdcall RunWriterThread(PVOID param)
+static UINT __stdcall RunWriterThread(PVOID param)
 {
-    for (DWORD i = 0; i < g_writeGoalCount; ++i)
+    UNREFERENCED_PARAMETER(param);
+
+    for (DWORD i = 0; i < gs_writeGoalCount; ++i)
     {
-        AcquireSRWLockExclusive(&g_dataLock);
-        ++g_sharedData;
-        ReleaseSRWLockExclusive(&g_dataLock);
+        AcquireSRWLockExclusive(&gs_dataLock);
+        ++gs_sharedData;
+        ReleaseSRWLockExclusive(&gs_dataLock);
     }
 
     return 0;
 }
 
-UINT __stdcall RunReaderThread(PVOID param)
+static UINT __stdcall RunReaderThread(PVOID param)
 {
     ULONGLONG localValue = 0;
 
-    for (DWORD i = 0; i < g_readGoalCount; ++i)
+    UNREFERENCED_PARAMETER(param);
+
+    for (DWORD i = 0; i < gs_readGoalCount; ++i)
     {
-        AcquireSRWLockShared(&g_dataLock);
-        localValue = g_sharedData;
-        ReleaseSRWLockShared(&g_dataLock);
+        AcquireSRWLockShared(&gs_dataLock);
+        localValue = gs_sharedData;
+        ReleaseSRWLockShared(&gs_dataLock);
+        gs_readSink = localValue;
     }
 
     return 0;
@@ -37,18 +43,19 @@ UINT __stdcall RunReaderThread(PVOID param)
 
 int main(void)
 {
-    SYSTEM_INFO systemInfo = { 0, };
+    SYSTEM_INFO systemInfo = { 0 };
     GetSystemInfo(&systemInfo);
 
     DWORD writerCount = 2;
-    DWORD readerCount = systemInfo.dwNumberOfProcessors - writerCount;
+    DWORD readerCount =
+        (systemInfo.dwNumberOfProcessors > writerCount) ? (systemInfo.dwNumberOfProcessors - writerCount) : 1;
     DWORD totalThreads = writerCount + readerCount;
     if (totalThreads > MAXIMUM_WAIT_OBJECTS)
     {
         totalThreads = MAXIMUM_WAIT_OBJECTS;
     }
 
-    HANDLE* threads = (HANDLE*)calloc(totalThreads, sizeof(HANDLE));
+    HANDLE* threads = (HANDLE*)calloc(totalThreads, sizeof(*threads));
     if (threads == NULL)
     {
         ULONG dosError = 0;
@@ -56,7 +63,7 @@ int main(void)
         HandleErrorAndFail(L"calloc failed for threads", (DWORD)dosError, TRUE);
     }
 
-    InitializeSRWLock(&g_dataLock);
+    InitializeSRWLock(&gs_dataLock);
 
     LOG_INFO(L"Initializing Threads... (Writers: %lu, Readers: %lu)", writerCount, readerCount);
 
@@ -92,18 +99,22 @@ int main(void)
 
     for (DWORD i = 0; i < totalThreads; ++i)
     {
-        CloseHandle(threads[i]);
+        if (CloseHandle(threads[i]) == FALSE)
+        {
+            HandleErrorAndFail(L"CloseHandle failed", GetLastError(), FALSE);
+        }
+        threads[i] = NULL;
     }
 
-    const ULONGLONG expectedResult = (ULONGLONG)writerCount * (ULONGLONG)g_writeGoalCount;
+    const ULONGLONG expectedResult = (ULONGLONG)writerCount * (ULONGLONG)gs_writeGoalCount;
     wprintf(L"\n--- Result ---\n"
             L"Writer Threads  : %lu\n"
             L"Reader Threads  : %lu\n"
             L"Expected Result : %llu\n"
             L"Actual Result   : %llu\n",
-            writerCount, readerCount, expectedResult, g_sharedData);
+            writerCount, readerCount, expectedResult, gs_sharedData);
 
-    if (g_sharedData == expectedResult)
+    if (gs_sharedData == expectedResult)
     {
         wprintf(L"Verification    : SUCCESS\n");
     }

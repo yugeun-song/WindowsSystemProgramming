@@ -3,7 +3,7 @@
 
 #include "ErrorHelper.h"
 
-UINT __stdcall RunThread(PVOID param)
+static UINT __stdcall RunThread(PVOID param)
 {
     HANDLE waitEvent = (HANDLE)param;
     UINT exitCode = 0;
@@ -23,9 +23,6 @@ UINT __stdcall RunThread(PVOID param)
 
 int main(void)
 {
-    HANDLE thread = NULL;
-    DWORD threadExitCode = 0;
-
     HANDLE event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (event == NULL)
     {
@@ -33,7 +30,7 @@ int main(void)
     }
 
     LOG_INFO(L"Creating Thread...");
-    thread = (HANDLE)_beginthreadex(NULL, 0, RunThread, event, 0, NULL);
+    HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, RunThread, event, 0, NULL);
     if (thread == NULL)
     {
         ULONG dosError = 0;
@@ -44,7 +41,7 @@ int main(void)
     Sleep(1000);
 
     LOG_INFO(L"Sending Event...");
-    if (!SetEvent(event))
+    if (SetEvent(event) == FALSE)
     {
         HandleErrorAndFail(L"SetEvent failed", GetLastError(), FALSE);
     }
@@ -55,18 +52,19 @@ int main(void)
         HandleErrorAndFail(L"WaitForSingleObject failed", GetLastError(), FALSE);
     }
 
-    if (!GetExitCodeThread(thread, &threadExitCode))
+    DWORD threadExitCode = 0;
+    if (GetExitCodeThread(thread, &threadExitCode) == FALSE)
     {
         HandleErrorAndFail(L"GetExitCodeThread failed", GetLastError(), FALSE);
     }
 
-    if (!CloseHandle(thread))
+    if (CloseHandle(thread) == FALSE)
     {
         HandleErrorAndFail(L"CloseHandle failed", GetLastError(), FALSE);
     }
     thread = NULL;
 
-    if (!CloseHandle(event))
+    if (CloseHandle(event) == FALSE)
     {
         HandleErrorAndFail(L"CloseHandle failed", GetLastError(), FALSE);
     }

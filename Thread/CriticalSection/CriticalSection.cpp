@@ -5,23 +5,25 @@
 
 #define GOAL_COUNT_PER_THREAD 3000000
 
-CRITICAL_SECTION g_counterLock;
-ULONGLONG g_sharedData = 0;
+static CRITICAL_SECTION gs_counterLock;
+static ULONGLONG gs_sharedData = 0;
 
-UINT __stdcall RunThread(PVOID param)
+static UINT __stdcall RunThread(PVOID param)
 {
+    UNREFERENCED_PARAMETER(param);
+
     for (DWORD i = 0; i < GOAL_COUNT_PER_THREAD; ++i)
     {
-        EnterCriticalSection(&g_counterLock);
-        ++g_sharedData;
-        LeaveCriticalSection(&g_counterLock);
+        EnterCriticalSection(&gs_counterLock);
+        ++gs_sharedData;
+        LeaveCriticalSection(&gs_counterLock);
     }
     return 0;
 }
 
 int main(void)
 {
-    SYSTEM_INFO systemInfo = { 0, };
+    SYSTEM_INFO systemInfo = { 0 };
     GetSystemInfo(&systemInfo);
     DWORD threadCount = systemInfo.dwNumberOfProcessors;
 
@@ -30,7 +32,7 @@ int main(void)
         threadCount = MAXIMUM_WAIT_OBJECTS;
     }
 
-    HANDLE* threads = (HANDLE*)calloc(threadCount, sizeof(HANDLE));
+    HANDLE* threads = (HANDLE*)calloc(threadCount, sizeof(*threads));
     if (threads == NULL)
     {
         ULONG dosError = 0;
@@ -38,7 +40,7 @@ int main(void)
         HandleErrorAndFail(L"calloc failed for threads", (DWORD)dosError, TRUE);
     }
 
-    DWORD* threadExitCodes = (DWORD*)calloc(threadCount, sizeof(DWORD));
+    DWORD* threadExitCodes = (DWORD*)calloc(threadCount, sizeof(*threadExitCodes));
     if (threadExitCodes == NULL)
     {
         ULONG dosError = 0;
@@ -48,7 +50,7 @@ int main(void)
         HandleErrorAndFail(L"calloc failed for threadExitCodes", (DWORD)dosError, TRUE);
     }
 
-    InitializeCriticalSection(&g_counterLock);
+    InitializeCriticalSection(&gs_counterLock);
 
     for (DWORD i = 0; i < threadCount; ++i)
     {
@@ -71,24 +73,25 @@ int main(void)
 
     for (DWORD i = 0; i < threadCount; ++i)
     {
-        if (!GetExitCodeThread(threads[i], &(threadExitCodes[i])))
+        if (GetExitCodeThread(threads[i], &(threadExitCodes[i])) == FALSE)
         {
             HandleErrorAndFail(L"GetExitCodeThread failed", GetLastError(), FALSE);
         }
 
-        if (!CloseHandle(threads[i]))
+        if (CloseHandle(threads[i]) == FALSE)
         {
             HandleErrorAndFail(L"CloseHandle failed", GetLastError(), FALSE);
         }
+        threads[i] = NULL;
     }
 
     const ULONGLONG expectedResult = (ULONGLONG)threadCount * (ULONGLONG)GOAL_COUNT_PER_THREAD;
     wprintf(L"Thread Count    : %lu\n"
             L"Expected Result : %llu\n"
             L"Actual Result   : %llu\n",
-            threadCount, expectedResult, g_sharedData);
+            threadCount, expectedResult, gs_sharedData);
 
-    if (g_sharedData == expectedResult)
+    if (gs_sharedData == expectedResult)
     {
         wprintf(L"Verification    : SUCCESS\n");
     }
@@ -103,7 +106,7 @@ int main(void)
     free(threadExitCodes);
     threadExitCodes = NULL;
 
-    DeleteCriticalSection(&g_counterLock);
+    DeleteCriticalSection(&gs_counterLock);
 
     return 0;
 }
